@@ -11,8 +11,9 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
+	chimw "github.com/go-chi/chi/v5/middleware"
 
+	mw "github.com/baicai2026-baicai/goods/api/internal/middleware"
 	"github.com/baicai2026-baicai/goods/api/internal/store"
 )
 
@@ -26,24 +27,43 @@ const (
 
 // Handler holds dependencies shared by the HTTP routes.
 type Handler struct {
-	store *store.Store
+	store   *store.Store
+	limiter *mw.RateLimiter
+}
+
+// Option customises a Handler.
+type Option func(*Handler)
+
+// WithRateLimiter attaches a per-client rate limiter to the /api routes.
+func WithRateLimiter(rl *mw.RateLimiter) Option {
+	return func(h *Handler) { h.limiter = rl }
 }
 
 // New constructs a Handler backed by the given store.
-func New(s *store.Store) *Handler {
-	return &Handler{store: s}
+func New(s *store.Store, opts ...Option) *Handler {
+	h := &Handler{store: s}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
 }
 
 // Router builds the top-level HTTP handler with middleware and routes mounted.
 func (h *Handler) Router() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
-	r.Use(middleware.Recoverer)
+	r.Use(chimw.RequestID)
+	r.Use(chimw.RealIP)
+	r.Use(chimw.Recoverer)
+	r.Use(mw.CORS)
 
 	r.Get("/healthz", h.Healthz)
+	r.Get("/openapi.yaml", h.OpenAPISpec)
+	r.Get("/docs", h.Docs)
 
 	r.Route("/api/"+APIVersion, func(r chi.Router) {
+		if h.limiter != nil {
+			r.Use(h.limiter.Handler)
+		}
 		r.Route("/products", func(r chi.Router) {
 			r.Get("/barcode/{gtin}", h.ProductByBarcode)
 			r.Get("/search", h.SearchProducts)
@@ -82,13 +102,20 @@ func (h *Handler) ProductByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
-// SearchProducts runs a fuzzy name search with optional category filter + paging.
+// SearchProducts runs a fuzzy name search with optional category filter,
+// minimum-quality filter, quality/name sorting and paging.
 func (h *Handler) SearchProducts(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	category := r.URL.Query().Get("category")
 	page, size := pageParams(r)
+	minQuality, _ := strconv.ParseFloat(r.URL.Query().Get("min_quality"), 64)
 
-	items, total, err := h.store.SearchProducts(r.Context(), q, category, size, (page-1)*size)
+	items, total, err := h.store.SearchProducts(r.Context(), store.SearchParams{
+		Query:         r.URL.Query().Get("q"),
+		Category:      r.URL.Query().Get("category"),
+		MinQuality:    minQuality,
+		SortByQuality: r.URL.Query().Get("sort") == "quality",
+		Limit:         size,
+		Offset:        (page - 1) * size,
+	})
 	if h.handleErr(w, r, err) {
 		return
 	}
@@ -201,7 +228,7 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, code, messag
 		"error": map[string]string{
 			"code":       code,
 			"message":    message,
-			"request_id": middleware.GetReqID(r.Context()),
+			"request_id": chimw.GetReqID(r.Context()),
 		},
 	})
 }
