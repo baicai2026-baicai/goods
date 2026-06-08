@@ -14,8 +14,10 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from opengoods.adapters.openfoodfacts import OFF_LICENSE, SOURCE_NAME
+from opengoods.etl.quality import score as quality_score
 
 OFF_HOMEPAGE = "https://world.openfoodfacts.org"
+OFF_TRUST_WEIGHT = 0.7
 
 
 def default_dsn() -> str:
@@ -38,7 +40,7 @@ def ensure_source(conn: psycopg.Connection) -> str:
         ON CONFLICT (name) DO UPDATE SET homepage = EXCLUDED.homepage
         RETURNING id
         """,
-        (SOURCE_NAME, OFF_HOMEPAGE, OFF_LICENSE, 0.7),
+        (SOURCE_NAME, OFF_HOMEPAGE, OFF_LICENSE, OFF_TRUST_WEIGHT),
     ).fetchone()
     return row[0]
 
@@ -73,14 +75,17 @@ def load_record(conn: psycopg.Connection, rec: dict[str, Any], source_id: str, r
     category_id, gpc_brick = _category_id(conn, rec.get("category_path"))
 
     fields = ["name", "brand", "net_content", "category", "country_of_origin"]
+    # Single-source OFF import: consistency uses the neutral baseline and the
+    # data is freshly fetched, so freshness defaults to 1.0.
+    qscore = quality_score(rec, trust_weight=OFF_TRUST_WEIGHT)
 
     if rec.get("gtin"):
         prod = conn.execute(
             """
             INSERT INTO product (gtin, name, brand_id, category_id, gpc_brick_code,
                 net_content_value, net_content_unit, net_content_canonical,
-                country_of_origin, attributes)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                country_of_origin, quality_score, attributes)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT (gtin) WHERE gtin IS NOT NULL DO UPDATE SET
                 name = EXCLUDED.name,
                 brand_id = COALESCE(EXCLUDED.brand_id, product.brand_id),
@@ -89,7 +94,8 @@ def load_record(conn: psycopg.Connection, rec: dict[str, Any], source_id: str, r
                 net_content_value = EXCLUDED.net_content_value,
                 net_content_unit = EXCLUDED.net_content_unit,
                 net_content_canonical = EXCLUDED.net_content_canonical,
-                country_of_origin = EXCLUDED.country_of_origin
+                country_of_origin = EXCLUDED.country_of_origin,
+                quality_score = EXCLUDED.quality_score
             RETURNING id
             """,
             (
@@ -102,6 +108,7 @@ def load_record(conn: psycopg.Connection, rec: dict[str, Any], source_id: str, r
                 rec.get("net_content_unit"),
                 rec.get("net_content_canonical"),
                 rec.get("country_of_origin"),
+                qscore,
                 Jsonb({}),
             ),
         ).fetchone()
@@ -110,8 +117,8 @@ def load_record(conn: psycopg.Connection, rec: dict[str, Any], source_id: str, r
             """
             INSERT INTO product (name, brand_id, category_id, gpc_brick_code,
                 net_content_value, net_content_unit, net_content_canonical,
-                country_of_origin, attributes)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                country_of_origin, quality_score, attributes)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             RETURNING id
             """,
             (
@@ -123,6 +130,7 @@ def load_record(conn: psycopg.Connection, rec: dict[str, Any], source_id: str, r
                 rec.get("net_content_unit"),
                 rec.get("net_content_canonical"),
                 rec.get("country_of_origin"),
+                qscore,
                 Jsonb({}),
             ),
         ).fetchone()

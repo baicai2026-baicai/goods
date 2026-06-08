@@ -56,6 +56,17 @@ type ProductSummary struct {
 	Name         string  `json:"name"`
 	Brand        *string `json:"brand"`
 	CategoryPath *string `json:"category_path"`
+	QualityScore float64 `json:"quality_score"`
+}
+
+// SearchParams bundles the optional filters/sorting for product search.
+type SearchParams struct {
+	Query         string
+	Category      string
+	MinQuality    float64
+	SortByQuality bool
+	Limit         int
+	Offset        int
 }
 
 const productSelect = `
@@ -98,17 +109,22 @@ func (s *Store) ProductByID(ctx context.Context, id string) (*Product, error) {
 	return scanProduct(row)
 }
 
-// SearchProducts performs a fuzzy name search with optional category subtree filter.
-func (s *Store) SearchProducts(ctx context.Context, q, category string, limit, offset int) ([]ProductSummary, int, error) {
+// SearchProducts performs a fuzzy name search with optional category subtree
+// filter, minimum-quality filter and quality/name sorting.
+func (s *Store) SearchProducts(ctx context.Context, p SearchParams) ([]ProductSummary, int, error) {
 	args := []any{}
 	where := "WHERE p.status = 'active'"
-	if q != "" {
-		args = append(args, q)
-		where += " AND p.name ILIKE '%' || $1 || '%'"
+	if p.Query != "" {
+		args = append(args, p.Query)
+		where += " AND p.name ILIKE '%' || $" + strconv.Itoa(len(args)) + " || '%'"
 	}
-	if category != "" {
-		args = append(args, category)
+	if p.Category != "" {
+		args = append(args, p.Category)
 		where += " AND c.path <@ $" + strconv.Itoa(len(args)) + "::ltree"
+	}
+	if p.MinQuality > 0 {
+		args = append(args, p.MinQuality)
+		where += " AND p.quality_score >= $" + strconv.Itoa(len(args))
 	}
 
 	countSQL := "SELECT count(*) FROM product p LEFT JOIN category c ON c.id = p.category_id " + where
@@ -117,13 +133,18 @@ func (s *Store) SearchProducts(ctx context.Context, q, category string, limit, o
 		return nil, 0, err
 	}
 
-	args = append(args, limit, offset)
+	orderBy := " ORDER BY p.name"
+	if p.SortByQuality {
+		orderBy = " ORDER BY p.quality_score DESC, p.name"
+	}
+
+	args = append(args, p.Limit, p.Offset)
 	listSQL := `
-SELECT p.id, p.gtin, p.name, b.name, c.path::text
+SELECT p.id, p.gtin, p.name, b.name, c.path::text, p.quality_score
 FROM product p
 LEFT JOIN brand b ON b.id = p.brand_id
-LEFT JOIN category c ON c.id = p.category_id ` + where +
-		" ORDER BY p.name LIMIT $" + strconv.Itoa(len(args)-1) + " OFFSET $" + strconv.Itoa(len(args))
+LEFT JOIN category c ON c.id = p.category_id ` + where + orderBy +
+		" LIMIT $" + strconv.Itoa(len(args)-1) + " OFFSET $" + strconv.Itoa(len(args))
 
 	rows, err := s.pool.Query(ctx, listSQL, args...)
 	if err != nil {
@@ -134,7 +155,7 @@ LEFT JOIN category c ON c.id = p.category_id ` + where +
 	out := []ProductSummary{}
 	for rows.Next() {
 		var ps ProductSummary
-		if err := rows.Scan(&ps.ID, &ps.GTIN, &ps.Name, &ps.Brand, &ps.CategoryPath); err != nil {
+		if err := rows.Scan(&ps.ID, &ps.GTIN, &ps.Name, &ps.Brand, &ps.CategoryPath, &ps.QualityScore); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, ps)

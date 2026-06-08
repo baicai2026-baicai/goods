@@ -11,6 +11,7 @@ import (
 
 	"github.com/baicai2026-baicai/goods/api/internal/config"
 	"github.com/baicai2026-baicai/goods/api/internal/handler"
+	mw "github.com/baicai2026-baicai/goods/api/internal/middleware"
 	"github.com/baicai2026-baicai/goods/api/internal/store"
 )
 
@@ -30,7 +31,8 @@ func main() {
 		log.Printf("warning: database not reachable at startup: %v", err)
 	}
 
-	h := handler.New(store.New(pool))
+	limiter := mw.NewRateLimiter(cfg.RateLimit, cfg.RateBurst)
+	h := handler.New(store.New(pool), handler.WithRateLimiter(limiter))
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

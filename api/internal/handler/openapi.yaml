@@ -1,0 +1,301 @@
+openapi: 3.0.3
+info:
+  title: 天工·商品标签 (OpenGoods) API
+  description: >-
+    OpenGoods 是一个公益性商品信息查询 API：只采集与提供商品客观参数，
+    不提供任何购买、下单或交易入口。所有接口均为只读。
+    MSRP（厂商建议零售价）仅为历史快照，仅供参考，不构成购买建议。
+  version: "1.0.0"
+  license:
+    name: ODbL-1.0 (data) / Apache-2.0 (code)
+    url: https://opendatacommons.org/licenses/odbl/1-0/
+servers:
+  - url: /
+paths:
+  /healthz:
+    get:
+      summary: 健康检查
+      operationId: healthz
+      tags: [meta]
+      responses:
+        "200":
+          description: 服务存活
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+  /api/v1/products/barcode/{gtin}:
+    get:
+      summary: 按条码(GTIN)查询商品
+      operationId: productByBarcode
+      tags: [products]
+      parameters:
+        - name: gtin
+          in: path
+          required: true
+          schema: { type: string }
+          example: "5449000000996"
+      responses:
+        "200":
+          description: 商品详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/products/search:
+    get:
+      summary: 搜索商品（名称模糊 + 分类子树 + 质量过滤/排序 + 分页）
+      operationId: searchProducts
+      tags: [products]
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+          description: 名称关键词（模糊匹配）
+        - name: category
+          in: query
+          schema: { type: string }
+          description: 分类 ltree 路径，匹配整棵子树，如 food.beverages
+        - name: min_quality
+          in: query
+          schema: { type: number, format: float, minimum: 0, maximum: 1 }
+          description: 仅返回质量评分不低于该值的商品
+        - name: sort
+          in: query
+          schema: { type: string, enum: [name, quality], default: name }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: 分页搜索结果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProductPage" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/products/{id}:
+    get:
+      summary: 按 ID 查询商品
+      operationId: productByID
+      tags: [products]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 商品详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/products/{id}/nutriments:
+    get:
+      summary: 商品营养信息
+      operationId: productNutriments
+      tags: [products]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 每 100g/ml 营养信息（能量双存 kJ/kcal）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Nutriments" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/products/{id}/msrp:
+    get:
+      summary: 商品厂商建议零售价快照（无购买入口）
+      operationId: productMSRP
+      tags: [products]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: MSRP 列表 + 免责声明
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/MSRP" }
+                  disclaimer: { type: string }
+  /api/v1/brands:
+    get:
+      summary: 品牌列表（分页）
+      operationId: listBrands
+      tags: [taxonomy]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: 品牌分页列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Brand" }
+                  page: { type: integer }
+                  size: { type: integer }
+                  total: { type: integer }
+  /api/v1/categories:
+    get:
+      summary: 完整分类树
+      operationId: listCategories
+      tags: [taxonomy]
+      responses:
+        "200":
+          description: 分类树
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Category" }
+  /api/v1/sources/{id}:
+    get:
+      summary: 数据源详情
+      operationId: sourceByID
+      tags: [taxonomy]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: 数据源
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Source" }
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  responses:
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: 请求过于频繁
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: 建议等待的秒数
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+    ProductSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        gtin: { type: string, nullable: true }
+        name: { type: string }
+        brand: { type: string, nullable: true }
+        category_path: { type: string, nullable: true }
+        quality_score: { type: number, format: float }
+    ProductPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ProductSummary" }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+    Product:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        gtin: { type: string, nullable: true }
+        name: { type: string }
+        brand: { type: string, nullable: true }
+        category_path: { type: string, nullable: true }
+        gpc_brick_code: { type: string, nullable: true }
+        net_content_value: { type: number, nullable: true }
+        net_content_unit: { type: string, nullable: true }
+        country_of_origin: { type: string, nullable: true }
+        quality_score: { type: number, format: float }
+        nutriments: { type: object, additionalProperties: true }
+        nutrition_basis: { type: string, nullable: true }
+        nutri_score: { type: string, nullable: true }
+        ingredients_text: { type: string, nullable: true }
+        allergens:
+          type: array
+          items: { type: string }
+        additives:
+          type: array
+          items: { type: string }
+    Nutriments:
+      type: object
+      properties:
+        product_id: { type: string, format: uuid }
+        basis: { type: string, nullable: true }
+        nutri_score: { type: string, nullable: true }
+        values: { type: object, additionalProperties: true }
+    MSRP:
+      type: object
+      properties:
+        amount: { type: number }
+        currency: { type: string }
+        region: { type: string }
+        effective_date: { type: string, nullable: true }
+        source_url: { type: string, nullable: true }
+        note: { type: string, nullable: true }
+    Brand:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    Category:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name_zh: { type: string }
+        name_en: { type: string, nullable: true }
+        path: { type: string }
+        gpc_brick_code: { type: string, nullable: true }
+        level: { type: integer }
+    Source:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        homepage: { type: string, nullable: true }
+        license: { type: string, nullable: true }
+        trust_weight: { type: number, format: float }
